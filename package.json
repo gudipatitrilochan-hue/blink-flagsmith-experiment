@@ -1,0 +1,13 @@
+{
+  "name": "blink",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Blink: a reaction-time game running a three-arm Flagsmith experiment",
+  "scripts": {
+    "dev": "netlify dev"
+  },
+  "dependencies": {
+    "@netlify/blobs": "11.1.8"
+  }
+}

@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Blink Traffic Simulator</title>
+  <style>
+    :root { --bg:#0b0d12; --surface:#12151d; --line:#232838; --text:#eef1f7; --muted:#8a93a8;
+      --s-control:#3987e5; --s-rank:#d95926; --s-challenge:#199e70; }
+    * { box-sizing: border-box; }
+    body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 system-ui, -apple-system, sans-serif; }
+    .wrap { max-width: 860px; margin: 0 auto; padding: 24px 16px 48px; }
+    h1 { margin: 0 0 4px; font-size: 26px; letter-spacing: -0.02em; }
+    p { color: var(--muted); margin: 0 0 16px; }
+    .card { background:var(--surface); border:1px solid var(--line); border-radius:16px; padding:16px; margin-bottom:14px; }
+    .row { display:flex; flex-wrap:wrap; gap:12px; align-items:end; }
+    label { display:flex; flex-direction:column; gap:6px; font-size:13px; color:var(--muted); }
+    input { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:10px; padding:9px 10px; width:130px; font:inherit; }
+    button { border:0; border-radius:12px; padding:11px 18px; font:inherit; font-weight:700; cursor:pointer; }
+    #start { background:var(--text); color:var(--bg); } #stop { background:transparent; color:var(--text); border:1px solid var(--line); }
+    button:disabled { opacity:.4; cursor:default; }
+    table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+    th, td { padding:8px; border-bottom:1px solid var(--line); text-align:right; }
+    th:first-child, td:first-child { text-align:left; }
+    th { color:var(--muted); font-weight:500; font-size:12px; text-transform:uppercase; }
+    .sw { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:8px; }
+    #log { font:12px/1.5 ui-monospace, Menlo, monospace; color:var(--muted); max-height:260px; overflow:auto; white-space:pre-wrap; }
+    .pill { display:inline-block; padding:3px 9px; border-radius:99px; border:1px solid var(--line); font-size:12px; color:var(--muted); }
+    code { color: var(--text); }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Traffic simulator</h1>
+  <p>Each simulated visitor is a new Flagsmith identity with trait <code>source=sim</code>. Flagsmith assigns the variant; the visitor then behaves according to an invented model. Mode: <span class="pill" id="mode"></span></p>
+
+  <div class="card">
+    <div class="row">
+      <label>Visitors <input id="n" type="number" min="1" max="5000" value="300"></label>
+      <label>Seconds between visitors <input id="gap" type="number" min="0" step="0.5" value="2"></label>
+      <button id="start">Start</button>
+      <button id="stop" disabled>Stop</button>
+    </div>
+    <p style="margin:12px 0 0">Spread traffic over the four days: e.g. 300 visitors at 2 s each takes ten minutes. Leave the tab open while it runs.</p>
+  </div>
+
+  <div class="card">
+    <table id="tally"></table>
+  </div>
+
+  <div class="card"><div id="log"></div></div>
+  <p><a href="results.html" style="color:var(--muted)">Open live results →</a></p>
+</div>
+
+<script type="module">
+import { visit, flushAll, mode, MODEL } from "./assets/sim.js";
+
+const $ = (id) => document.getElementById(id);
+$("mode").textContent = mode() === "flagsmith" ? "Flagsmith" : "local (no Flagsmith key set)";
+const VARS = [["control", "A · Time only", "var(--s-control)"], ["rank", "B · Rank", "var(--s-rank)"], ["challenge", "C · Challenge", "var(--s-challenge)"]];
+const t = Object.fromEntries(VARS.map(([k]) => [k, { n: 0, played: 0, again: 0, shared: 0 }]));
+let running = false, done = 0, skipped = 0, friends = [];
+
+function draw() {
+  $("tally").innerHTML = `<tr><th>Variant</th><th>Visitors</th><th>Played</th><th>Played again</th><th>Rate</th><th>Shared</th></tr>` +
+    VARS.map(([k, label, c]) => { const r = t[k]; return `<tr><td><span class="sw" style="background:${c}"></span>${label}</td><td>${r.n}</td><td>${r.played}</td><td>${r.again}</td><td>${r.played ? (100 * r.again / r.played).toFixed(1) + "%" : "–"}</td><td>${r.shared}</td></tr>`; }).join("") +
+    `<tr><td>Not enrolled</td><td>${skipped}</td><td colspan="4"></td></tr>`;
+}
+function log(s) { const el = $("log"); el.textContent = `${new Date().toLocaleTimeString()}  ${s}\n` + el.textContent.slice(0, 8000); }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function run() {
+  const total = Math.max(1, Math.min(5000, +$("n").value || 1));
+  const gap = Math.max(0, +$("gap").value || 0) * 1000;
+  running = true; $("start").disabled = true; $("stop").disabled = false;
+  log(`Starting ${total} visitors. Model: ${JSON.stringify({ share: MODEL.share })}`);
+  for (let i = 0; i < total && running; i++) {
+    const args = friends.length ? friends.shift() : {};
+    try {
+      const v = await visit(args);
+      done++;
+      if (!v.enrolled) { skipped++; log(`${v.id.slice(0, 12)}  not enrolled`); }
+      else {
+        const r = t[v.variant]; r.n++; if (v.played) r.played++; if (v.again) r.again++; if (v.shared) r.shared++;
+        if (v.friend) friends.push(v.friend);
+        log(`${v.id.slice(0, 12)}  ${v.variant.padEnd(9)} ${v.ref === "challenge" ? "via challenge " : ""}${v.played ? v.ms + " ms" : "bounced"}${v.again ? "  played again" : ""}${v.shared ? "  shared" : ""}`);
+      }
+    } catch (e) { log(`error: ${e.message}`); await sleep(3000); }
+    draw();
+    if (i % 20 === 19) await flushAll();
+    if (gap) await sleep(gap * (0.5 + Math.random()));
+  }
+  await flushAll();
+  log(`Finished. ${done} visitors.`);
+  running = false; $("start").disabled = false; $("stop").disabled = true;
+}
+$("start").onclick = run;
+$("stop").onclick = () => { running = false; log("Stopping after current visitor…"); };
+addEventListener("pagehide", () => flushAll());
+draw();
+</script>
+</body>
+</html>
